@@ -1,0 +1,133 @@
+# typescript: Dunetrace instrumentation reference
+
+<!-- GENERATED from docs/integrate-typescript-agent.md by scripts/gen_skill_references.py.
+     Do not edit here. Edit the guide and regenerate. -->
+
+## Facts
+
+- **Language**: typescript
+- **Install**: `npm install dunetrace`
+- **Primary symbol**: `dunetrace.Dunetrace`
+- **Mechanism**: context-manager
+- **Opens its own run**: true
+- **Requires an open `dt.run()`**: false
+- **Note**: the client wrappers and `autoInstrument()` DO require an open run, even though `dt.run()`/`dt.trace()` do not.
+- **Target file**: the module exporting your agent's entry function
+- **Typical path**: `src/agent.ts`, `app/api/chat/route.ts`, or `src/index.ts`
+- **Grep signals**: ["new OpenAI(", "new Anthropic(", "chat.completions.create", "messages.create"]
+- **Emits**: [run.started, run.completed, run.errored, llm.called, llm.responded, tool.called, tool.responded]
+
+## Quick Start
+
+```bash
+npm install dunetrace
+```
+
+Save as `agent.ts` and run it. No API key and no LLM account needed:
+
+```typescript
+// agent.ts
+import { Dunetrace } from "dunetrace";
+
+async function webSearch(query: string): Promise<string[]> {
+  return [`result for ${query}`];    // stand in for your real search
+}
+
+const dt = new Dunetrace();          // local dev, no API key needed
+const search = dt.tool(webSearch);   // wrap a tool function once
+
+await dt.run("my-agent", { model: "gpt-4o" }, async (run) => {
+  const results = await search("capital of France");
+  console.log(results);
+  run.finalAnswer();
+});
+
+await dt.shutdown();
+```
+
+```bash
+npx tsx agent.ts
+```
+
+Start the backend once, locally, before running this: `docker compose up -d`. Requires Node 22+.
+
+## Where this goes
+
+`dt.run()` goes around the **one call that represents a whole agent
+turn**. The client wrappers (`dt.wrapOpenAI`, `dt.wrapAnthropic`) and
+`autoInstrument()` go once at startup, wherever the client is constructed.
+
+Find the entry point by locating the LLM call:
+
+```bash
+grep -rn "chat.completions.create\|messages.create" --include=*.ts --include=*.tsx src app
+```
+
+In a Next.js App Router project that is usually a route handler such as
+`app/api/chat/route.ts`, and the `dt.run()` wraps the handler body. In a plain
+Node service it is usually `src/agent.ts`.
+
+Wrapping the client without opening a run records nothing. If you would rather
+not restructure the entry point, `dt.trace(fn, "agent-id")` wraps a function so
+it opens and closes its own run.
+
+## Verification
+
+Run your agent once, then check:
+
+1. **Dashboard** — `http://localhost:3000` — the run appears within ~15 seconds
+2. **Runs API** — `curl http://localhost:8002/v1/agents/my-agent/runs`
+
+To confirm detectors fire, send a looping run:
+
+```typescript
+await dt.run("my-agent", { model: "gpt-4o", tools: ["web_search"] }, async (run) => {
+  for (let i = 0; i < 5; i++) {
+    run.llmCalled("gpt-4o");
+    run.llmResponded({ finishReason: "tool_calls" });
+    run.toolCalled("web_search", { query: "same query every time" });
+    run.toolResponded("web_search", true, 256);
+  }
+  run.finalAnswer();
+});
+await dt.shutdown();
+```
+
+`TOOL_LOOP` should appear in the dashboard within ~15 seconds.
+
+
+### If nothing arrives
+
+Work down this list. The first two cover almost every case.
+
+1. **Is a run open?** This integration opens its own run, so there is nothing to wrap. Confirm the registration call (`Dunetrace`) actually ran, and ran **before** the first agent invocation.
+
+2. **Did the process flush?** Events ship from a background thread. Call
+   `await dt.shutdown()` before the process exits, or the buffer dies with it.
+
+3. **Is the backend reachable?** Both should return `{"status":"ok",...}`:
+
+   ```bash
+   curl -s localhost:8001/ready   # ingest
+   curl -s localhost:8002/ready   # customer API
+   ```
+
+4. **Did anything land?** If your agent id is listed here, instrumentation is
+   working and the problem is downstream:
+
+   ```bash
+   curl -s localhost:8002/v1/agents
+   curl -s "localhost:8002/v1/agents/<your-agent-id>/runs?limit=5"
+   ```
+
+5. **Turn on debug logging.** `new Dunetrace({ debug: true })` logs every event as it is buffered and
+   every batch as it ships.
+
+**Runs appear but no signals?** That is usually correct, not a fault. The
+detector polls every 5 seconds, and a healthy run produces no signals. Several
+detectors also need cross-run baselines and stay dormant until the agent has
+run history. Check `docker compose logs detector` if you expected one.
+
+## Source
+
+Full guide: `docs/integrate-typescript-agent.md` in the dunetrace/dunetrace repository.

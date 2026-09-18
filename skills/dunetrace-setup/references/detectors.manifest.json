@@ -1,0 +1,557 @@
+{
+  "_generated_by": "scripts/gen_detector_manifest.py in dunetrace/dunetrace",
+  "_do_not_edit": "Regenerate instead. CI fails on drift.",
+  "schema": 1,
+  "tokens": {
+    "run": "run.started plus run.completed or run.errored. Present for any run at all.",
+    "llm": "llm.called + llm.responded",
+    "llm.tokens": "llm.responded carrying prompt_tokens / completion_tokens",
+    "tool": "tool.called + tool.responded",
+    "tool.output": "tool.responded carrying the raw output text (output=)",
+    "retrieval": "retrieval.called + retrieval.responded",
+    "retrieval.content": "retrieval.responded carrying the retrieved text (content=)",
+    "memory": "memory.written / memory.read / memory.cleared",
+    "external": "external.signal",
+    "input_text": "the user input on the run.started payload",
+    "system_prompt": "the system prompt on the run.started payload",
+    "declared_tools": "the tools list on the run.started payload",
+    "parent_run_id": "nested runs, so a parent/child delegation graph exists",
+    "baseline": "cross-run history. NOT instrumentation: it accrues on its own once the agent has run enough times.",
+    "config:IRREVERSIBLE_TOOLS": "operator declaration in detectors.yml. Not instrumentation."
+  },
+  "implies": {
+    "llm.tokens": [
+      "llm"
+    ],
+    "tool.output": [
+      "tool"
+    ],
+    "retrieval.content": [
+      "retrieval"
+    ]
+  },
+  "token_hint": {
+    "tool": "tool calls (`run.tool_called` / `run.tool_responded`, or `@dt.tool`)",
+    "tool.output": "tool output text (pass `output=` to `tool_responded`)",
+    "llm": "LLM calls (`run.llm_called` / `run.llm_responded`)",
+    "llm.tokens": "token counts on LLM responses",
+    "retrieval": "retrieval calls (`run.retrieval_called` / `run.retrieval_responded`)",
+    "retrieval.content": "retrieved text (pass `content=` to `retrieval_responded`)",
+    "memory": "the agent memory channel (`run.memory_written` / `memory_read`)",
+    "external": "infrastructure signals (`run.external_signal`)",
+    "input_text": "`user_input=` on `dt.run()`",
+    "system_prompt": "`system_prompt=` on `dt.run()`",
+    "declared_tools": "`tools=[...]` on `dt.run()`",
+    "parent_run_id": "nested runs (open a `dt.run()` inside another)",
+    "run": "run lifecycle",
+    "baseline": "nothing: this accrues automatically once the agent has run history",
+    "config:IRREVERSIBLE_TOOLS": "nothing: declare irreversible tools in `detectors.yml`"
+  },
+  "counts": {
+    "structural": 34,
+    "structural_live": 30,
+    "structural_shadow": 4,
+    "semantic": 7,
+    "voice_pack": 9
+  },
+  "structural": {
+    "AGENT_HANDOFF_FAILURE": {
+      "yaml_key": "agent_handoff_failure",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "iterates state.tool_calls looking for handoff-shaped calls"
+    },
+    "CASCADING_TOOL_FAILURE": {
+      "yaml_key": "cascading_tool_failure",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "`if len(state.tool_calls) < self.THRESHOLD: return None`"
+    },
+    "CONTEXT_BLOAT": {
+      "yaml_key": "context_bloat",
+      "requires": [
+        "llm.tokens"
+      ],
+      "enriches": [
+        "baseline"
+      ],
+      "live": true,
+      "why": "`calls_with_tokens = [...]; if len(calls_with_tokens) < self.MIN_CALLS: return None`. Falls back to the static GROWTH_FACTOR when baseline_p75_token_growth is None, so the baseline is not required."
+    },
+    "COST_SPIKE": {
+      "yaml_key": "cost_spike",
+      "requires": [
+        "llm.tokens"
+      ],
+      "enriches": [
+        "baseline"
+      ],
+      "live": true,
+      "why": "`if len(state.llm_calls) < self.MIN_LLM_CALLS: return None` then `if total_tokens == 0: return None`"
+    },
+    "DELEGATION_LOOP": {
+      "yaml_key": "delegation_loop",
+      "requires": [
+        "run",
+        "parent_run_id"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "on_run_completion returns None. Evaluated by the worker against the delegation chain (_delegation_signal_from_chain), so it needs nested runs.",
+      "not_runstate": true
+    },
+    "EMPTY_LLM_RESPONSE": {
+      "yaml_key": "empty_llm_response",
+      "requires": [
+        "llm"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "builds `empty` from state.llm_calls; `if not empty: return None`"
+    },
+    "EXCESSIVE_RETRIEVAL": {
+      "yaml_key": "excessive_retrieval",
+      "requires": [
+        "retrieval"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "`if retrieval_count < self.MAX_RETRIEVALS: return None`"
+    },
+    "FIRST_STEP_FAILURE": {
+      "yaml_key": "first_step_failure",
+      "requires": [
+        "run"
+      ],
+      "enriches": [
+        "llm",
+        "tool"
+      ],
+      "live": true,
+      "why": "`if state.exit_reason == 'error' and state.current_step <= self.MAX_STEP` fires on the terminal event alone. The early-empty-LLM branch is an additional path, not a precondition."
+    },
+    "GOAL_ABANDONMENT": {
+      "yaml_key": "goal_abandonment",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [
+        "run"
+      ],
+      "live": true,
+      "why": "`if state.exit_reason is not None: return None` then `if not state.tool_calls: return None`. Fires on a stalled run, so the terminal event is absent by definition."
+    },
+    "HANDOFF_CONTEXT_LOSS": {
+      "yaml_key": "handoff_context_loss",
+      "requires": [
+        "run",
+        "parent_run_id"
+      ],
+      "enriches": [
+        "input_text"
+      ],
+      "live": true,
+      "why": "on_run_completion returns None. Evaluated by the worker against the cross-run delegation graph (_handoff_signal_from_parent), so it needs nested runs.",
+      "not_runstate": true
+    },
+    "INSTRUMENTATION_DEGRADED": {
+      "yaml_key": "instrumentation_degraded",
+      "requires": [
+        "llm"
+      ],
+      "enriches": [],
+      "live": false,
+      "why": "`calls = state.llm_calls; if not calls: return None`"
+    },
+    "LLM_TRUNCATION_LOOP": {
+      "yaml_key": "llm_truncation_loop",
+      "requires": [
+        "llm"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "`if len(state.llm_calls) < self.THRESHOLD: return None`; reads finish_reason"
+    },
+    "MEMORY_POISONING": {
+      "yaml_key": "memory_poisoning",
+      "requires": [
+        "memory"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "`writes = [m for m in state.memory_events if m.op == 'written' and m.value]; if not writes: return None`"
+    },
+    "MODEL_FALLBACK_DRIFT": {
+      "yaml_key": "model_fallback_drift",
+      "requires": [
+        "llm"
+      ],
+      "enriches": [
+        "external"
+      ],
+      "live": true,
+      "why": "`calls = [c for c in state.llm_calls if c.model]; if len(calls) < 2: return None`"
+    },
+    "OVERSIZED_TOOL_ARGUMENTS": {
+      "yaml_key": "oversized_tool_arguments",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [],
+      "live": false,
+      "why": "iterates state.tool_calls; no other input"
+    },
+    "PREMATURE_TERMINATION": {
+      "yaml_key": "premature_termination",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [
+        "llm",
+        "run"
+      ],
+      "live": true,
+      "why": "`problem_calls` is built from state.tool_calls; `if not problem_calls: return None`"
+    },
+    "PROMPT_INJECTION_SIGNAL": {
+      "yaml_key": "prompt_injection_signal",
+      "requires": [
+        "input_text"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "on_run_completion returns None unconditionally. The detector worker extracts this from the run.started payload instead (see _DETECTOR_CLASSES notes in CLAUDE.md).",
+      "not_runstate": true
+    },
+    "RAG_EMPTY_RETRIEVAL": {
+      "yaml_key": "rag_empty_retrieval",
+      "requires": [
+        "retrieval",
+        "run"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "`if state.exit_reason != 'final_answer': return None` then `if not state.retrievals: return None`"
+    },
+    "REASONING_STALL": {
+      "yaml_key": "reasoning_stall",
+      "requires": [
+        "llm",
+        "tool"
+      ],
+      "enriches": [
+        "baseline",
+        "run"
+      ],
+      "live": true,
+      "why": "compares len(state.llm_calls) against len(state.tool_calls); a ratio needs both sides"
+    },
+    "RETRIEVED_CONTENT_INJECTION": {
+      "yaml_key": "retrieved_content_injection",
+      "requires": [
+        [
+          "retrieval.content",
+          "tool.output"
+        ]
+      ],
+      "enriches": [
+        "input_text"
+      ],
+      "live": true,
+      "why": "candidates come from retrievals carrying content= and tool calls carrying output=. Either source alone is enough."
+    },
+    "RETRY_STORM": {
+      "yaml_key": "retry_storm",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "`if len(state.tool_calls) < self.THRESHOLD: return None`"
+    },
+    "RUNAWAY_ITERATION": {
+      "yaml_key": "runaway_iteration",
+      "requires": [
+        [
+          "llm",
+          "tool"
+        ]
+      ],
+      "enriches": [
+        "llm.tokens",
+        "run"
+      ],
+      "live": true,
+      "why": "`step_exceeded = state.current_step > self.STEP_THRESHOLD` or a cost threshold; steps come from llm/tool events"
+    },
+    "SCATTERSHOT_TOOL_USE": {
+      "yaml_key": "scattershot_tool_use",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [
+        "run"
+      ],
+      "live": false,
+      "why": "`total_calls = len(state.tool_calls); if total_calls < self.MIN_TOTAL_CALLS: return None`"
+    },
+    "SESSION_LATENCY": {
+      "yaml_key": "session_latency",
+      "requires": [
+        [
+          "llm",
+          "tool"
+        ]
+      ],
+      "enriches": [
+        "baseline"
+      ],
+      "live": true,
+      "why": "`if len(state.events) < self.MIN_EVENTS: return None`; duration comes from event timestamps"
+    },
+    "SILENT_TRUNCATION": {
+      "yaml_key": "silent_truncation",
+      "requires": [
+        "llm"
+      ],
+      "enriches": [
+        "tool"
+      ],
+      "live": true,
+      "why": "`llm_calls = state.llm_calls; if not llm_calls: return None`"
+    },
+    "SLOW_STEP": {
+      "yaml_key": "slow_step",
+      "requires": [
+        [
+          "llm",
+          "tool"
+        ]
+      ],
+      "enriches": [
+        "baseline",
+        "external"
+      ],
+      "live": true,
+      "why": "`if not state.step_durations_ms or not state.events: return None`. Durations are derived from the timestamps of step-advancing events, so any of llm or tool supplies them."
+    },
+    "STEP_COUNT_INFLATION": {
+      "yaml_key": "step_count_inflation",
+      "requires": [
+        "baseline",
+        [
+          "llm",
+          "tool"
+        ]
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "`if state.baseline_p75_steps is None: return None`. Hard-gated on history, so this is instrumented-but-dormant until the agent has run enough times."
+    },
+    "TOOL_ARGUMENT_FABRICATION": {
+      "yaml_key": "tool_argument_fabrication",
+      "requires": [
+        "tool",
+        [
+          "input_text",
+          "system_prompt"
+        ]
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "`if not state.tool_calls: return None`, then builds the grounding surface from input_text and system_prompt. With neither, every argument reads as ungrounded."
+    },
+    "TOOL_AVOIDANCE": {
+      "yaml_key": "tool_avoidance",
+      "requires": [
+        "run",
+        "declared_tools"
+      ],
+      "enriches": [
+        "llm",
+        "tool"
+      ],
+      "live": true,
+      "why": "`if state.exit_reason != 'final_answer': return None` then `if not state.available_tools: return None`. Needs the tools list declared on run.started, not tool calls."
+    },
+    "TOOL_LOOP": {
+      "yaml_key": "tool_loop",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [
+        "llm.tokens"
+      ],
+      "live": true,
+      "why": "`if len(state.tool_calls) < self.WINDOW: return None`. llm_calls only sums wasted_tokens into evidence and degrades to None."
+    },
+    "TOOL_THRASHING": {
+      "yaml_key": "tool_thrashing",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [],
+      "live": true,
+      "why": "`if len(state.tool_calls) < self.WINDOW: return None`"
+    },
+    "UNGROUNDED_DESTINATION": {
+      "yaml_key": "ungrounded_destination",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [
+        "input_text",
+        "system_prompt",
+        "retrieval",
+        "memory",
+        "tool.output"
+      ],
+      "live": true,
+      "why": "`if not state.tool_calls: return None`. The grounding surface is assembled from input_text, system_prompt, tool output, retrievals and memory, but a missing surface makes it more likely to fire, not less."
+    },
+    "UNREAD_TOOL_ERROR": {
+      "yaml_key": "unread_tool_error",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [
+        "llm"
+      ],
+      "live": true,
+      "why": "`problem_calls` from state.tool_calls; `if not problem_calls: return None`. The follow-up scan reads TOOL_CALLED / LLM_RESPONDED events."
+    },
+    "UNRESOLVED_AMBIGUITY": {
+      "yaml_key": "unresolved_ambiguity",
+      "requires": [
+        "tool",
+        "config:IRREVERSIBLE_TOOLS"
+      ],
+      "enriches": [
+        "input_text",
+        "external"
+      ],
+      "live": false,
+      "why": "`if not self.IRREVERSIBLE_TOOLS or not state.tool_calls: return None`. IRREVERSIBLE_TOOLS defaults to [], so this is inert until an operator declares which tools are irreversible in detectors.yml."
+    }
+  },
+  "semantic": {
+    "CONFUSION_LOOP": {
+      "level": "conversation",
+      "requires": [
+        "llm",
+        "run"
+      ],
+      "note": "Opt-in Tier 2. Needs SEMANTIC_WORKER_ENABLED=true and an LLM key on the semantic worker. Never triggers a policy."
+    },
+    "HALLUCINATION": {
+      "level": "run",
+      "requires": [
+        "llm"
+      ],
+      "note": "Opt-in Tier 2. Needs SEMANTIC_WORKER_ENABLED=true and an LLM key on the semantic worker. Never triggers a policy."
+    },
+    "OFF_TOPIC_DRIFT": {
+      "level": "run",
+      "requires": [
+        "llm"
+      ],
+      "note": "Opt-in Tier 2. Needs SEMANTIC_WORKER_ENABLED=true and an LLM key on the semantic worker. Never triggers a policy."
+    },
+    "SYCOPHANCY_SIGNAL": {
+      "level": "conversation",
+      "requires": [
+        "llm",
+        "run"
+      ],
+      "note": "Opt-in Tier 2. Needs SEMANTIC_WORKER_ENABLED=true and an LLM key on the semantic worker. Never triggers a policy."
+    },
+    "TASK_COMPLETION": {
+      "level": "run",
+      "requires": [
+        "llm"
+      ],
+      "note": "Opt-in Tier 2. Needs SEMANTIC_WORKER_ENABLED=true and an LLM key on the semantic worker. Never triggers a policy."
+    },
+    "TASK_UNDERSTANDING_FAILURE": {
+      "level": "run",
+      "requires": [
+        "llm"
+      ],
+      "note": "Opt-in Tier 2. Needs SEMANTIC_WORKER_ENABLED=true and an LLM key on the semantic worker. Never triggers a policy."
+    },
+    "USER_FRUSTRATION": {
+      "level": "conversation",
+      "requires": [
+        "llm",
+        "run"
+      ],
+      "note": "Opt-in Tier 2. Needs SEMANTIC_WORKER_ENABLED=true and an LLM key on the semantic worker. Never triggers a policy."
+    }
+  },
+  "voice_pack": {
+    "VOICE_AUDIO_QUALITY_DEGRADATION": {
+      "requires_events": [
+        "transcription.received"
+      ],
+      "note": "Needs the voice pack enabled for the org (dt.enable_pack('voice'))."
+    },
+    "VOICE_BARGE_IN_FAILURE": {
+      "requires_events": [
+        "tts.generated",
+        "voice_activity.detected"
+      ],
+      "note": "Needs the voice pack enabled for the org (dt.enable_pack('voice'))."
+    },
+    "VOICE_LATENCY_INDUCED_HANGUP": {
+      "requires_events": [
+        "transcription.received",
+        "tts.generated"
+      ],
+      "note": "Needs the voice pack enabled for the org (dt.enable_pack('voice'))."
+    },
+    "VOICE_SILENCE_TIMEOUT": {
+      "requires_events": [
+        "voice_activity.detected"
+      ],
+      "note": "Needs the voice pack enabled for the org (dt.enable_pack('voice'))."
+    },
+    "VOICE_SPEAKER_CONFUSION": {
+      "requires_events": [
+        "transcription.received",
+        "turn_taking.changed"
+      ],
+      "note": "Needs the voice pack enabled for the org (dt.enable_pack('voice'))."
+    },
+    "VOICE_TRANSCRIPTION_CONFIDENCE_DROP": {
+      "requires_events": [
+        "transcription.received"
+      ],
+      "note": "Needs the voice pack enabled for the org (dt.enable_pack('voice'))."
+    },
+    "VOICE_TTS_TRUNCATION": {
+      "requires_events": [
+        "tts.generated",
+        "voice_activity.detected"
+      ],
+      "note": "Needs the voice pack enabled for the org (dt.enable_pack('voice'))."
+    },
+    "VOICE_TURN_TAKING_COLLISION": {
+      "requires_events": [
+        "turn_taking.changed"
+      ],
+      "note": "Needs the voice pack enabled for the org (dt.enable_pack('voice'))."
+    },
+    "VOICE_VAD_FALSE_TRIGGER": {
+      "requires_events": [
+        "voice_activity.detected"
+      ],
+      "note": "Needs the voice pack enabled for the org (dt.enable_pack('voice'))."
+    }
+  }
+}
