@@ -138,6 +138,21 @@ repo and fails on any difference, so committed does not mean stale.
 **Do not edit a generated file.** Edit the guide it came from and regenerate.
 Every generated file says so in its header.
 
+**Push the platform repo first.** CI here checks out `dunetrace/dunetrace` at
+`PLATFORM_REF` (currently `main`) and runs its generators. A platform ref that
+predates a change made here cannot verify it, so a skills-first push fails the
+build until the platform side lands. The workflow detects that case and says so
+rather than failing on a missing file.
+
+The same coupling means a platform doc change turns this repo red until someone
+regenerates. That is the drift gate working, not a fault. Regenerate with:
+
+```bash
+cd ../dunetrace                      # your platform checkout
+python scripts/gen_skill_references.py --out ../dunetrace-skills/skills/dunetrace-setup/references
+python scripts/gen_detector_manifest.py  --out ../dunetrace-skills/skills/dunetrace-setup/references
+```
+
 ## Contributing
 
 Issues and pull requests welcome. For anything that changes what a reference

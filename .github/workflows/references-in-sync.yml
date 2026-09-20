@@ -46,7 +46,45 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Generator is stdlib only, so there is nothing to install.
+      # Without this, a platform checkout that predates the generators fails as
+      #   python: can't open file '.../platform/scripts/gen_skill_references.py'
+      #   [Errno 2] No such file or directory
+      # which says nothing about the actual problem. The usual cause is
+      # ordering: this repo was pushed before the platform changes that
+      # introduced the generators, so PLATFORM_REF has no copy of them yet.
+      - name: Platform checkout carries the generators
+        run: |
+          missing=0
+          for f in scripts/gen_skill_references.py \
+                   scripts/gen_detector_manifest.py \
+                   scripts/detector_event_requirements.json; do
+            if [ ! -f "platform/$f" ]; then
+              echo "::error::dunetrace/dunetrace@${PLATFORM_REF} has no $f"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            cat <<'MSG'
+
+          The reference files in this repo are generated from the platform repo,
+          and the generators live there. The checkout succeeded but does not
+          contain them, so there is nothing to check against.
+
+          Almost always an ordering problem: push dunetrace/dunetrace first, then
+          this repo. The generators were added alongside the dunetrace-setup
+          skill, so a platform ref from before that commit cannot verify it.
+
+          Fix one of:
+            * push the platform changes to the branch PLATFORM_REF names, or
+            * point PLATFORM_REF at a ref that has them, or
+            * if the platform repo went private, give this workflow a token with
+              read access to it via actions/checkout's `token:` input.
+          MSG
+            exit 1
+          fi
+          echo "OK: platform@${PLATFORM_REF} carries all three generators"
+
+      # Generators are stdlib only, so there is nothing to install for them.
       - name: Regenerate and diff the framework references
         working-directory: platform
         run: |
