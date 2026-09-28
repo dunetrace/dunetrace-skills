@@ -93,10 +93,16 @@ jobs:
             --require-all \
             --check
 
-      # The manifest imports the live detector set, so it needs the SDK.
-      - name: Install the SDK
+      # The manifest imports the live detector set, and that import reaches
+      # further than the SDK: detector_svc.db -> detector_svc.config ->
+      # dunetrace_schemas.deploy_guard -> pydantic. The SDK declares zero
+      # dependencies by design, so schemas-py is what pulls pydantic in.
+      # Without it the job dies on `ModuleNotFoundError: No module named
+      # 'pydantic'` inside build(), which reads as a generator bug rather than
+      # a missing install.
+      - name: Install the SDK and the shared schemas
         working-directory: platform
-        run: pip install -e packages/sdk-py
+        run: pip install -e packages/sdk-py -e packages/schemas-py
 
       - name: Regenerate and diff the detector manifest
         working-directory: platform
