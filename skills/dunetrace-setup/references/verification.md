@@ -75,7 +75,16 @@ curl -s "http://localhost:8002/v1/agents/<agent-id>/runs?limit=5"
 
 # 3. Did anything fire?
 curl -s "http://localhost:8002/v1/agents/<agent-id>/signals?limit=5"
+
+# 4. Is the run exact, and did the LLM calls land in it? (<run-id> from step 2)
+curl -s "http://localhost:8002/v1/runs/<run-id>" | python3 -c "import json,sys; ev=json.load(sys.stdin)['events']; s=next(e['payload'] for e in ev if e['event_type']=='run.started'); print('implicit:', s.get('implicit') is True, '| llm calls:', sum(e['event_type']=='llm.called' for e in ev))"
 ```
+
+Step 4 is what separates a working integration from one that only looks like
+it. `implicit: True` means no run boundary was found: the SDK opened the run
+itself on the first LLM call, and every signal from it is held in shadow (E16).
+`llm calls: 0` on an agent that calls a model means the LLM client was never
+patched (E17).
 
 Response shapes: `{"agents": [...], "page": {...}}`,
 `{"runs": [...], "page": {...}}`, `{"signals": [...], "page": {...}}`.
@@ -162,8 +171,12 @@ validated.
 
 **E5. Agent missing from `/v1/agents` after a run.** In order of likelihood:
 
-1. No run was open. The single most common cause. Check the framework
-   reference's `requires_run_context` field.
+1. No run was open, on an integration whose reference says **Requires an open
+   `dt.run()`: true**. Those still record nothing outside a run. Elsewhere, a
+   patched LLM call with no run open is recorded as an implicit run under the
+   configured agent id (`dt.init(agent_id=...)`, `defaultAgentId`,
+   `DUNETRACE_AGENT_ID`) or else the script's name, so look for the agent under
+   that name before concluding nothing arrived.
 2. The process exited without flushing. Python registers an `atexit` hook, but
    `dt.shutdown()` at a point you control is the reliable answer. TypeScript
    needs `await dt.shutdown()`.
@@ -172,9 +185,10 @@ validated.
 
 **E6. Runs present, no signals.** Usually correct, not a fault. A healthy run
 produces no signals. Several detectors are also gated on cross-run baselines
-and stay dormant until the agent has history, and four ship in shadow mode and
-write signals that do not alert. Check `docker compose logs detector` only if a
-signal was genuinely expected.
+and stay dormant until the agent has history, and the manifest's
+`structural_shadow` detectors write signals that do not alert. Every signal of
+an implicit run is shadow too (E16). Check `docker compose logs detector` only
+if a signal was genuinely expected.
 
 **E7. 422 from `POST /v1/ingest`.** The payload did not validate. This means
 hand-rolled ingestion, not the SDK. Point the user at the SDK.
@@ -184,6 +198,19 @@ per-agent sub-quota. Honour `Retry-After`. Not an instrumentation fault.
 
 **E11. 413.** Batch too large. An SDK default will not hit this; a hand-rolled
 client can.
+
+**E16. The run is implicit.** Step 4 prints `implicit: True`. Events arrive, but
+the SDK guessed the run boundary, so its signals are held in shadow and no
+in-path policy acts on it. The instrumentation missed the entry point: wrap the
+function that owns a whole agent turn (`@dt.agent()` / `@dt.trace`,
+`dt.run()`), or use the framework entry point the reference names. Not
+verified until a rerun shows `implicit: False`.
+
+**E17. Tool events but no LLM calls.** Step 4 prints `llm calls: 0` for an agent
+that calls a model, and `total_tokens` is 0. The LLM client was never patched:
+add `dt.init()` at startup (Python) or `autoInstrument()` / a client wrapper
+(TypeScript), before the first LLM call. A decorator or `dt.run()` alone records
+tool functions only.
 
 ### Scope
 
@@ -198,7 +225,9 @@ then stop.
 
 ## What "verified" is allowed to mean
 
-Say **verified** only when a run appeared with `step_count > 0`.
+Say **verified** only when a run appeared with `step_count > 0` and Step 4
+shows `implicit: False` and, for an agent that calls a model, `llm calls` above
+zero.
 
 Say **events accepted, not yet confirmed** when the SDK shipped without error
 but you could not read them back.

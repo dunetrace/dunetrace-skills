@@ -48,9 +48,9 @@
     "config:IRREVERSIBLE_TOOLS": "nothing: declare irreversible tools in `detectors.yml`"
   },
   "counts": {
-    "structural": 34,
+    "structural": 37,
     "structural_live": 30,
-    "structural_shadow": 4,
+    "structural_shadow": 7,
     "semantic": 7,
     "voice_pack": 9
   },
@@ -178,6 +178,27 @@
       "live": true,
       "why": "`if len(state.llm_calls) < self.THRESHOLD: return None`; reads finish_reason"
     },
+    "MALFORMED_TOOL_CALL": {
+      "yaml_key": "malformed_tool_call",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [],
+      "live": false,
+      "why": "Checks JSON-shaped ToolCall.args values and fires when strict JSON parsing fails."
+    },
+    "MEMORY_GROWTH_PATTERN": {
+      "yaml_key": "memory_growth_pattern",
+      "requires": [
+        [
+          "memory",
+          "tool"
+        ]
+      ],
+      "enriches": [],
+      "live": false,
+      "why": "non-empty state.memory_events is counted (op written vs read); when that list is empty, tool_calls names are the fallback. Either channel alone can fire. cleared counts as neither."
+    },
     "MEMORY_POISONING": {
       "yaml_key": "memory_poisoning",
       "requires": [
@@ -238,6 +259,15 @@
       "enriches": [],
       "live": true,
       "why": "`if state.exit_reason != 'final_answer': return None` then `if not state.retrievals: return None`"
+    },
+    "RAG_QUALITY_DEGRADATION": {
+      "yaml_key": "rag_quality_degradation",
+      "requires": [
+        "retrieval"
+      ],
+      "enriches": [],
+      "live": false,
+      "why": "Needs at least three finite nonnegative top_score observations from the same index."
     },
     "REASONING_STALL": {
       "yaml_key": "reasoning_stall",

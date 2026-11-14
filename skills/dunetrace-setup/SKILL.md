@@ -68,8 +68,10 @@ turn. Record file and line for each. This is Phase B's input.
 
 **3. Existing Dunetrace code.** `grep -rn "dunetrace\|Dunetrace" .` If it is
 already there, this is a debugging job, not a setup job. Jump to the reference
-file and check `requires_run_context` first. That single field explains most
-"no events" reports.
+file and check two things first: its **Requires an open `dt.run()`** fact, and
+whether the LLM client is patched at startup (Python `dt.init()`, TypeScript
+`autoInstrument()` or a client wrapper). Those two explain most "no events",
+"no LLM calls" and "no alerts" reports.
 
 **4. Package manager.** Look for the lockfile, not the ecosystem: `uv.lock`,
 `poetry.lock`, `Pipfile.lock`, `requirements.txt`, `pnpm-lock.yaml`,
@@ -203,9 +205,17 @@ State exactly:
 2. **Files to change**, with line numbers and what the change is at each.
 3. **Entry point** being instrumented, and the agent id it will report under.
 4. **Env configuration**: which variables, in which file. Names only.
-5. **Run context**: name it explicitly. If the reference says
-   `requires_run_context: true`, say where the run is opened. If the plan has no
-   answer to that, the plan produces zero events.
+5. **Run context**: name it explicitly. If the reference says **Requires an
+   open `dt.run()`: true**, say where the run is opened; without one that
+   integration records nothing. Everywhere else, still name the run boundary.
+   Since Python SDK 0.6 / TypeScript SDK 0.7, a patched LLM call outside any run
+   is recorded as an *implicit* run whose signals stay in shadow and never
+   alert, so a plan with no boundary looks like it works and is not done.
+6. **LLM capture**: say what records the LLM calls. For the custom Python,
+   LlamaIndex and TypeScript paths that is a startup call (`dt.init()`, or
+   `autoInstrument()` / a client wrapper); a decorator or `dt.run()` alone
+   records tool functions only. Framework integrations capture LLM calls through
+   their own hook, as the reference shows.
 
 ### Guardrails
 
@@ -222,7 +232,7 @@ these. Stop and re-plan smaller.
 - "While I was in here, I also cleaned up..."
 
 A correct plan for most frameworks is: one dependency, one import line, one
-decorator or one `with` block, one env var.
+startup call, one decorator or one `with` block, one env var.
 
 ---
 
@@ -267,7 +277,11 @@ empty `runs` list. Check the list.
 
 Report exactly one of three states, and never round up:
 
-- **verified** — a run appeared with `step_count > 0`
+- **verified** — a run appeared with `step_count > 0`, its `run.started` is not
+  `implicit`, and, if the agent calls an LLM, the run holds `llm.called` events.
+  `references/verification.md` has the one command that checks all three. An
+  implicit run, or a run with tool events but no LLM calls, is a finding to fix,
+  not a verified integration.
 - **events accepted, not yet confirmed** — the SDK shipped without error but you
   could not read them back
 - **unverified** — no stack reachable, or nothing was run
@@ -300,7 +314,7 @@ Report the three detector families separately. Do not add them into one total.
 ```
 Instrumented: run lifecycle, LLM calls, tool calls
 
-Structural detectors:  25 of 34 can fire
+Structural detectors:  25 of 37 can fire
   dormant:              1  STEP_COUNT_INFLATION (arms once baselines build)
   needs config:         1  UNRESOLVED_AMBIGUITY (set IRREVERSIBLE_TOOLS in detectors.yml)
 Semantic evaluators:   0 of 7   (opt-in, needs SEMANTIC_WORKER_ENABLED=true)
@@ -320,9 +334,10 @@ Rules:
 
 - Every count comes from the manifest. Never from memory. Several numbers in
   circulation are stale, including in this repository's own history.
-- `structural_live` vs `structural_shadow` is a different axis from coverage. Four
-  detectors ship in shadow mode and write signals that do not alert. Mention it
-  only if the user asks why a signal did not page them.
+- `structural_live` vs `structural_shadow` is a different axis from coverage.
+  The manifest's `structural_shadow` detectors ship in shadow mode and write
+  signals that do not alert; each one's `live` field says which. Mention it only
+  if the user asks why a signal did not page them.
 - Group identical gaps. Five detectors all needing `retrieval` is one sentence,
   not five.
 - A gap can name more than one token. Phrase every token in it, joined by "and"

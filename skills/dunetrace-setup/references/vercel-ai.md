@@ -9,15 +9,12 @@
 - **Install**: `npm install dunetrace ai`
 - **Primary symbol**: `dunetrace.wrapGenerateText`
 - **Mechanism**: option-injection
-- **Opens its own run**: false
-- **Requires an open `dt.run()`**: true
+- **Opens its own run**: true
+- **Requires an open `dt.run()`**: false
 - **Target file**: the module that calls generateText or streamText
 - **Typical path**: `app/api/chat/route.ts`, `src/agent.ts`
 - **Grep signals**: ["generateText(", "streamText(", "from 'ai'"]
 - **Emits**: [run.started, run.completed, run.errored, llm.called, llm.responded, tool.called, tool.responded]
-
-> **This integration emits nothing outside an open run.** No error, no
-> warning. If the plan does not include a run context, the plan is wrong.
 
 ## Quick Start
 
@@ -46,7 +43,13 @@ Start the backend once, locally, before running this: `docker compose up -d`. Re
 ## Where this goes
 
 `wrapGenerateText` / `wrapStreamText` are applied **once at startup**,
-to the imported function. The `dt.run()` goes around the call site.
+to the imported function. With no run open, each wrapped call opens its own
+run and closes it when the call returns or the stream finishes; the agent id
+is `new Dunetrace({ defaultAgentId })`, else `DUNETRACE_AGENT_ID`, else `ai`.
+`DUNETRACE_IMPLICIT_RUNS=0` turns this off, and the wrappers then need a
+`dt.run()` around them.
+Put a `dt.run()` around the call site when one agent turn makes several calls
+or you want to name the run there; the wrapped calls then join it.
 
 Find it with:
 
@@ -74,7 +77,7 @@ SCENARIO=failures python packages/sdk-py/examples/decorator_agent.py
 
 Work down this list. The first two cover almost every case.
 
-1. **Is a run open?** This integration attaches to a run that is already open. Outside one it emits nothing, silently. Confirm your top-level call is inside `dt.run(...)` (or a decorator that opens one).
+1. **Is the wrapped function the one being called?** The wrappers open their own run, so there is nothing else to wrap. Confirm `wrapGenerateText` / `wrapStreamText` ran at startup, a `new Dunetrace()` exists, and the call site uses the wrapped function rather than a direct `generateText` / `streamText` import.
 
 2. **Did the process flush?** Events ship from a background thread. Call
    `await dt.shutdown()` before the process exits, or the buffer dies with it.
