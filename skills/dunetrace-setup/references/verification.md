@@ -138,8 +138,8 @@ these back**, rather than whether it looks right:
 
 | On the run's page | Required |
 |---|---|
-| The line at the top: run ID, agent, start time in UTC | All three equal what you captured |
-| **Event log** tab, **Step** column | A number above 0 |
+| The line at the top: run ID, agent, start time in UTC | All three equal what you captured. If not, it is another run: E19 |
+| **Event log** tab, **Step** column | A number above 0. If not, nothing inside the run was recorded: E17 |
 | Event log, `run.completed` or `run.errored` | Present. If not, the run is still arriving: E19 |
 | Event log, click the `run.started` row | No `implicit` field. If it says `true`: E16 |
 | Event log, filter `llm.called`, if the agent calls a model | At least one row. If none: E17 |
