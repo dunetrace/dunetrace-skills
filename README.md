@@ -17,50 +17,196 @@ from the SDK.
 |---|---|
 | **`dunetrace-setup`** | Instruments your repo with Dunetrace. Finds the real agent entry point, confirms it with you, makes the smallest change that records it, verifies events arrived, and reports which detectors are now active. Also handles debugging an integration that produces no events, and extending an existing one to a new code path. |
 
-## Install
+## Quick start
+
+You run one command in a **terminal**, then type one prompt inside your
+**coding assistant**. Installing the skill does not change your application.
+
+### Before you start
+
+- Codex, Claude Code or Cursor, and a repository containing your agent.
+- Node.js with `npx`, for the installer only. Your application does not need to
+  use Node. The installer (`skills` 1.13.1) asks for Node 22.20 or later; we
+  tested 22.20.0 and 24.22.1. No Node? [Install by hand](#install-by-hand).
+- Somewhere to send traces: a [hosted workspace](#hosted-workspace), or a
+  [self-hosted stack](#self-hosted).
+
+### 1. Install the skill (terminal)
+
+From the root of your agent's repository:
 
 ```bash
 npx skills add dunetrace/dunetrace-skills --skill dunetrace-setup
 ```
 
-That installs into the current project. Add `-g` for your user directory, and
-`-a` to pick an agent:
+The installer may ask which assistants to install for. To choose up front, run
+the one line that matches yours instead:
 
 ```bash
-npx skills add dunetrace/dunetrace-skills --skill dunetrace-setup -a claude-code -g
+npx skills add dunetrace/dunetrace-skills --skill dunetrace-setup -a codex
+npx skills add dunetrace/dunetrace-skills --skill dunetrace-setup -a claude-code
+npx skills add dunetrace/dunetrace-skills --skill dunetrace-setup -a cursor
 ```
 
-### Install directories
+Keep the **Project** scope when asked. The installer may then offer an unrelated
+`find-skills` skill. Answer **No**: Dunetrace does not need it, and it installs
+into your user directory.
 
-| Agent | Project | User |
-|---|---|---|
-| Claude Code | `.claude/skills/` | `~/.claude/skills/` |
-| Cursor | `.agents/skills/` or `.cursor/skills/` | `~/.agents/skills/` or `~/.cursor/skills/` |
-| Codex | `.agents/skills/` | `$HOME/.agents/skills` |
+### 2. Set the destination (privately)
 
-> **Codex users: prefer a project install.** `npx skills add -g -a codex` writes
-> to `~/.codex/skills/`, which is not in the directory list OpenAI documents for
-> Codex (`$CWD/.agents/skills`, `$REPO_ROOT/.agents/skills`,
-> `$HOME/.agents/skills`, `/etc/codex/skills`). A project-scope install lands in
-> `.agents/skills/`, which both sources agree on. We have not verified whether
-> `~/.codex/skills/` is read; if you confirm it either way, please open an issue.
+#### Hosted workspace
 
-Installing by hand works too. Copy `skills/dunetrace-setup/` into any of the
-directories above, keeping the folder name.
+Your application can run on your own machine and still send traces to Dunetrace.
+Dunetrace gives you:
 
-## Invoke
+- a **dashboard invitation**, for signing in to view runs
+- an **ingest URL** and an **ingest key**, for your application to send traces
 
-| Agent | Syntax |
+Set both values yourself, in a secret manager or a git-ignored `.env` file that
+your application loads. The SDKs read the environment, not `.env` itself.
+
+```dotenv
+DUNETRACE_ENDPOINT=https://<your-ingest-host>
+DUNETRACE_API_KEY=<your-ingest-key>
+```
+
+Use the ingest URL as given, not the dashboard URL, and do not add
+`/v1/ingest`. Never put the key in a chat prompt, source control or a
+command-line argument.
+
+#### Self-hosted
+
+Start a stack with the
+[platform quickstart](https://github.com/dunetrace/dunetrace/blob/main/docs/quickstart.md),
+then point your application at its ingest service:
+
+```dotenv
+DUNETRACE_ENDPOINT=http://localhost:8001
+```
+
+The local quickstart runs with authentication off, so it needs no key.
+
+### 3. Run the skill (coding assistant)
+
+Open the same repository in your assistant and type this in the chat, not the
+terminal:
+
+| Assistant | Type |
 |---|---|
+| Codex | `$dunetrace-setup`, or `/skills` to pick from a list |
 | Claude Code | `/dunetrace-setup` |
 | Cursor | `/dunetrace-setup` |
-| Codex | `$dunetrace-setup`, or `/skills` to pick from a list |
 
-**Codex uses `$`, not `/`.** That is the one difference worth remembering.
+**Codex uses `$`, not `/`.** A prompt you can copy, for a hosted workspace:
+
+```text
+/dunetrace-setup Connect this repository to our hosted Dunetrace workspace.
+
+- Send traces to the hosted endpoint, not localhost. I set DUNETRACE_ENDPOINT
+  and DUNETRACE_API_KEY privately. Check that the names exist, but never read,
+  print or ask for their values.
+- Find our agent framework and entry points, and tell me which one you would
+  instrument.
+- Propose the smallest change that works: package, files and lines, where a run
+  starts and ends, what data is captured and where it is sent.
+- Do not install packages, edit files, run the application or send any data
+  until I approve the plan.
+```
+
+In Codex, start with `$dunetrace-setup`. For a self-hosted stack, replace the
+first bullet with "Send traces to my local stack at http://localhost:8001."
 
 You can also just describe the task. Each skill's description triggers it
 without you naming it, so "add Dunetrace to this repo" or "Dunetrace is
-installed but no runs are showing up" reaches `dunetrace-setup` on its own.
+installed but no runs are showing up" can reach `dunetrace-setup` on its own.
+Naming it is more reliable, especially in Codex CLI 0.176 and later, which leaves
+descriptions out of its initial skill list by default.
+
+### 4. What happens next
+
+1. The assistant finds your framework and agent entry point.
+2. You review the proposed changes, and approve or correct them.
+3. The assistant adds the SDK and instruments your application.
+4. You run an example you are happy to send, using synthetic data.
+5. You sign in to your dashboard and find that run. Match the run ID and agent
+   name, and check that it contains steps. A successful install or an error-free
+   run does not prove that a trace arrived.
+
+## Managing the installation
+
+### What gets installed
+
+| Assistant | Project (default) | User (`-g`) |
+|---|---|---|
+| Codex | `.agents/skills/` | `~/.agents/skills/` |
+| Claude Code | `.claude/skills/` | `~/.claude/skills/` |
+| Cursor | `.agents/skills/` | `~/.agents/skills/` |
+
+Each install is a `dunetrace-setup/` folder holding `SKILL.md` and `references/`.
+If you pick Claude Code together with another assistant, `.claude/skills/` holds
+a link to the copy in `.agents/skills/`. Cursor also reads `.cursor/skills/`.
+
+A project install also writes `skills-lock.json`, which records the source,
+commit and content hash. Commit it with the skill folder to share the same
+version with your team; `npx skills install` restores the skill from it.
+
+Prefer a project install. A user install (`-g`) makes the skill available in all
+your repositories and is not shared with your team.
+
+The installer sends anonymous usage data to its maintainers, not to Dunetrace.
+Set `DISABLE_TELEMETRY=1` to turn that off, along with its security-audit check.
+
+### Find or reload the skill
+
+| Assistant | See installed skills | If it is missing |
+|---|---|---|
+| Codex | `/skills` | Restart Codex |
+| Claude Code | `/skills` | `/reload-skills` |
+| Cursor | **Customize → Skills** | Restart Cursor |
+
+### Update
+
+```bash
+npx skills check
+npx skills update dunetrace-setup
+```
+
+`check` changes nothing. `update` replaces the skill's files, including any
+edits you made to them.
+
+### Remove
+
+```bash
+npx skills remove dunetrace-setup
+```
+
+Add `-g` for a user install. This removes the skill, not the SDK or the
+instrumentation in your application. It leaves `skills-lock.json` behind; delete
+that file only if it lists no other skills.
+
+### Install by hand
+
+Without Node or npm, clone or download this repository next to yours, review it,
+then copy the folder from the root of your agent's repository:
+
+```bash
+mkdir -p .agents/skills
+cp -R ../dunetrace-skills/skills/dunetrace-setup .agents/skills/
+```
+
+For Claude Code, use `.claude/skills` instead. To update, delete the
+`dunetrace-setup` folder and copy it again. To remove it, delete the folder.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| `npx: command not found` | Install [Node.js](https://nodejs.org/), or [install by hand](#install-by-hand). |
+| `Map.groupBy is not a function` | Your Node.js is too old for the installer. We saw this on 20.18.0. Check `node --version`, switch to 22.20 or later, then run the install again. |
+| Installation stopped partway | Files may be in place even though the installer failed. Run the same install command again on a supported Node.js version; it replaces only the skill's files and lockfile entry. Confirm with `npx skills list` and `npx skills check`. |
+| Skill does not appear | Open the assistant at the repository root, check the folder in [What gets installed](#what-gets-installed), then [reload](#find-or-reload-the-skill). `not linked` in `npx skills list` means the installer did not detect an assistant on this machine, not that the files are missing. |
+| Endpoint or key missing | Check that the process running your agent loads both variables. An `.env` file does nothing unless your application loads it. |
+| No traces visible | Check that you are in the right workspace, that `DUNETRACE_ENDPOINT` is the ingest URL, and that the run finished. Then invoke the skill again with "Dunetrace is installed but no runs are showing up". If you contact Dunetrace, send the run ID and time, never the key. |
 
 ## What `dunetrace-setup` does
 
