@@ -1,6 +1,6 @@
 ---
 name: dunetrace-setup
-description: Instrument an agent codebase with Dunetrace, debug a Dunetrace integration that is producing no events, or extend existing instrumentation to a new code path. Use when the user mentions Dunetrace, agent observability setup, "no runs in the dashboard", "no events arriving", or adding failure detection and tracing to an AI agent built on LangChain, LangGraph, CrewAI, AutoGen, Haystack, LlamaIndex, the OpenAI Agents SDK, the Vercel AI SDK, Pydantic AI, smolagents, LiteLLM, or a plain OpenAI/Anthropic/Mistral client.
+description: Instrument an agent codebase with hosted or self-hosted Dunetrace, debug a Dunetrace integration that is producing no events, or extend existing instrumentation to a new code path. Use when the user mentions Dunetrace, agent observability setup, "no runs in the dashboard", "no events arriving", or adding failure detection and tracing to an AI agent built on LangChain, LangGraph, CrewAI, AutoGen, Haystack, LlamaIndex, the OpenAI Agents SDK, the Vercel AI SDK, Pydantic AI, smolagents, LiteLLM, or a plain OpenAI/Anthropic/Mistral client.
 ---
 
 # Dunetrace setup
@@ -26,28 +26,46 @@ application does, the approach is wrong.
 **Minimal.** Touch only what instrumentation needs. One import, one decorator or
 one context manager, one startup call. Nothing else.
 
-**Safe.** Use the project's own package manager. Never print an API key value.
-Grep for key *names* in env files; do not cat the file.
+**Safe.** Use the project's own package manager. Never ask for a key in chat, and
+never read, print, log or commit one. Search env files for variable *names*; do
+not open them. If you meet a key in source code, give its location, not its
+value, and suggest replacing it.
+
+**Consent.** Nothing is installed, edited, started or sent without approval.
+Approving the plan does not approve running the agent.
 
 ## Progress
 
 Copy this into your first response and check items off as you go.
 
 ```
-- [ ] A. Explore: framework, entry points, package manager, env, stack
+- [ ] A. Explore: destination, framework, entry points, existing code, package manager, config
 - [ ] B. Disambiguate: confirm the single entry point with the user
 - [ ] C. Plan: present changes, wait for explicit approval
 - [ ] D. Execute: install, instrument, verify build
-- [ ] E. Report: events confirmed, detector coverage, next steps
+- [ ] E. Report: run the agent if approved, events confirmed, detector coverage, next steps
 ```
 
 ---
 
 ## Phase A: Explore
 
-Establish five things. Do not read a reference file yet.
+Establish six things. Do not read a reference file yet.
 
-**1. Language and framework.** Match top-down against the tables below. Stop at
+**1. Destination.** Ask first, unless the customer has already said:
+
+> Where should this agent send its traces?
+>   1. **Hosted Dunetrace**, your company's workspace. Tell me the company URL
+>      you were given. Do not paste the key here.
+>   2. **Self-hosted**, a Dunetrace stack you run. Tell me its ingest URL, for
+>      example `http://localhost:8001`, or say that you have none yet.
+
+Until they answer, only read the repository. Probe nothing, install nothing,
+edit nothing. A variable name or a localhost URL already in the project is
+something to show them, not an answer. If it conflicts with their answer, ask
+which one is right.
+
+**2. Language and framework.** Match top-down against the tables below. Stop at
 the first hit. Order matters: a LangChain project also imports `openai`, so the
 specific rows must win.
 
@@ -63,39 +81,110 @@ pointed at a LiteLLM Proxy are different integrations. The direct-call form has
 no auto-instrumentation at all, so routing it to the proxy guide yields zero
 events. Grep for `litellm.completion(` before choosing the row.
 
-**2. Agent entry points.** Every distinct place the application starts an LLM
+**3. Agent entry points.** Every distinct place the application starts an LLM
 turn. Record file and line for each. This is Phase B's input.
 
-**3. Existing Dunetrace code.** `grep -rn "dunetrace\|Dunetrace" .` If it is
-already there, this is a debugging job, not a setup job. Jump to the reference
-file and check two things first: its **Requires an open `dt.run()`** fact, and
-whether the LLM client is patched at startup (Python `dt.init()`, TypeScript
-`autoInstrument()` or a client wrapper). Those two explain most "no events",
-"no LLM calls" and "no alerts" reports.
+**4. Existing Dunetrace code.** Print matches only, because whole lines can hold a
+key. Skip the folders this skill may be installed in:
 
-**4. Package manager.** Look for the lockfile, not the ecosystem: `uv.lock`,
+```bash
+grep -rnoiE --exclude='.env*' --exclude-dir=.git --exclude-dir=node_modules \
+  --exclude-dir=.venv --exclude-dir=.claude --exclude-dir=.agents \
+  --exclude-dir=.cursor 'dunetrace[a-z_.]*\(?' .
+```
+
+If the code already uses it, this is a debugging or extension job, not a setup
+job. List what is there: the client, the startup patch, the hooks or callbacks,
+and each run boundary. Reuse the client and plan only what is missing. A second
+decorator on the same function records every call as two runs. If nothing is
+missing, propose no edits and go to verification.
+
+When debugging, open the reference file and check two things first: its
+**Requires an open `dt.run()`** fact, and whether the LLM client is patched at
+startup (Python `dt.init()`, TypeScript `autoInstrument()` or a client wrapper).
+Those two explain most "no events", "no LLM calls" and "no alerts" reports. Then
+check for a hard-coded endpoint, which overrides the environment.
+
+**5. Package manager.** Look for the lockfile, not the ecosystem: `uv.lock`,
 `poetry.lock`, `Pipfile.lock`, `requirements.txt`, `pnpm-lock.yaml`,
 `yarn.lock`, `package-lock.json`, `bun.lockb`. Use whatever the lockfile
 implies.
 
-**5. Config and stack.** Check whether `DUNETRACE_API_KEY` is present by name:
+**6. Configuration.** List the names that are set, never the values. Use `find`,
+because some recursive greps skip git-ignored files:
 
 ```bash
-grep -l "DUNETRACE_API_KEY" .env .env.local .env.example 2>/dev/null
+find . -name node_modules -prune -o -type f -name '.env*' \
+  -exec grep -HoE '^(export )?DUNETRACE_[A-Z0-9_]+' {} +
+env | grep -oE '^DUNETRACE_[A-Z0-9_]+'
 ```
 
-Never cat an env file. Never echo a key value. Then classify the deployment,
-because Dunetrace is self-hosted and there is no endpoint to assume:
+A name can have an empty value, and `.env.example` configures nothing. Ask the
+customer to confirm what is really set.
+
+### What the SDKs read
+
+The Python and TypeScript SDKs agree on all of this:
+
+| Variable | Holds | Watch for |
+|---|---|---|
+| `DUNETRACE_ENDPOINT` | Ingest base URL | The SDK appends `/v1/ingest`. Do not include it. |
+| `DUNETRACE_API_KEY` | Ingest key, secret | Nothing raises when it is missing. The server answers 401 and the events are dropped. |
+| `DUNETRACE_DSN` | Both, as `https://<key>@<host>`, secret | Fills only what the two above leave unset. |
+| `DUNETRACE_API_URL` | Customer API, a separate service used for approvals and detector packs | Never an ingest URL. Unset, it means `http://localhost:8002`, even when the endpoint is remote. |
+
+- **A constructor argument beats every variable.** The reference files show
+  `endpoint="http://localhost:8001"`. Do not copy it. Write `Dunetrace()` or
+  `new Dunetrace()` and let the environment decide. Existing code that names the
+  stack the customer confirmed can stay as it is.
+- **There is no default endpoint.** The constructor raises
+  `MissingEndpointError`, so every place that loads this code needs the variable:
+  CI, teammates, production. Python before 0.6.1 and TypeScript before 0.7.2
+  silently send to localhost instead. Plan an upgrade if you find one.
+- **Do not mix a DSN with the other two.** A DSN alone is complete; keep it. But
+  `DUNETRACE_ENDPOINT` plus a DSN sends the DSN's key to the endpoint's host. If
+  a DSN appears next to either name, stop and ask the customer which to keep.
+- **Neither SDK loads `.env`.** Check how the application loads its environment.
+
+### Hosted
+
+- Use the company URL the customer confirmed as `DUNETRACE_ENDPOINT`. If they do
+  not have a URL or a key, they get them from their Dunetrace contact. Do not
+  guess a URL or create a workspace or key.
+- The customer sets the key themselves, in their editor or secret store, outside
+  this chat and outside any command you run. Check that git ignores the file.
+- Never fall back to localhost, start Docker or start a backend, even when an SDK
+  error message suggests it.
+- `/ready` and the localhost commands in the reference files are for self-hosted
+  stacks. Do not run them.
+- OTLP is not available. That rules out Langdock and the OpenTelemetry path
+  below. Integrations that use the SDK work.
+- An agent that uses approvals or detector packs also needs `DUNETRACE_API_URL`.
+  Ask for its value; do not derive it.
+
+### Self-hosted
+
+Once the customer has confirmed the ingest URL, probe that stack:
 
 ```bash
-curl -s -m 2 -o /dev/null -w '%{http_code}' http://localhost:8001/ready; echo
-curl -s -m 2 -o /dev/null -w '%{http_code}' http://localhost:8002/ready; echo
+curl -s -m 2 -o /dev/null -w '%{http_code}' <ingest URL>/ready; echo
 ```
 
-Both `200` is a local stack. Both `000` with no `DUNETRACE_API_URL` configured
-means no stack, which is **not a blocker**: instrument anyway and report the
-work as unverified. A configured remote URL means probe that host instead.
-`references/verification.md` has the full table, including the partial cases.
+For a local stack also probe the Customer API, `http://localhost:8002/ready`.
+`references/verification.md` explains the results. A local stack in dev mode
+needs no key.
+
+If there is no stack, show these commands, to be run outside the customer's
+repository, and offer to run them. Start nothing without approval:
+
+```bash
+git clone https://github.com/dunetrace/dunetrace
+cd dunetrace && cp .env.example .env
+docker compose -f docker-compose.ghcr.yml up -d
+```
+
+A missing stack is **not a blocker**. You can instrument now and report the work
+as unverified.
 
 ### Python matching table
 
@@ -127,10 +216,10 @@ work as unverified. A configured remote URL means probe that host instead.
 ### Already emitting OpenTelemetry?
 
 If you find `opentelemetry-sdk`, `OTLPSpanExporter`, OpenLIT, Traceloop or
-OpenLLMetry, offer the zero-code path as an alternative before instrumenting:
-point the existing exporter at Dunetrace's OTLP receiver and change no
-application code. See `references/langdock.md` for the receiver contract. Let
-the user choose. Do not do both.
+OpenLLMetry and the destination is self-hosted, offer the zero-code path as an
+alternative before instrumenting: point the existing exporter at Dunetrace's OTLP
+receiver and change no application code. See `references/langdock.md` for the
+receiver contract. Let the user choose. Do not do both.
 
 **Now read exactly one reference file.** The one the table selected. Do not read
 the others; each is a few hundred lines of context you do not need.
@@ -201,10 +290,12 @@ it.
 
 State exactly:
 
-1. **Package** to install, and the command in the project's package manager.
-2. **Files to change**, with line numbers and what the change is at each.
-3. **Entry point** being instrumented, and the agent id it will report under.
-4. **Env configuration**: which variables, in which file. Names only.
+1. **Framework** detected, and the **entry point** being instrumented, with the
+   agent id it will report under.
+2. **Package** to install, and the command in the project's package manager.
+3. **Files to change**, with line numbers and what the change is at each.
+4. **Env configuration**: which variables, and where the customer sets them.
+   Names only.
 5. **Run context**: name it explicitly. If the reference says **Requires an
    open `dt.run()`: true**, say where the run is opened; without one that
    integration records nothing. Everywhere else, still name the run boundary.
@@ -216,6 +307,21 @@ State exactly:
    `autoInstrument()` / a client wrapper); a decorator or `dt.run()` alone
    records tool functions only. Framework integrations capture LLM calls through
    their own hook, as the reference shows.
+7. **Data**: the destination host, and what is sent to it. By default that is
+   prompts, model output, tool arguments and results, retrieved text, model
+   names, token counts, timings and, in Python, the path of the calling file. The
+   startup patch also records outbound HTTP calls. Text is cut at 8192 characters.
+   Only tool arguments are redacted, by key name such as `password` or `token`;
+   `redact` and `redact_keys` / `redactKeys` extend that but cover nothing else.
+   `DUNETRACE_OMIT_LLM_OUTPUT_TEXT` drops model output. No setting removes user
+   input: decorators and framework hooks send it, `dt.run()` only if you pass it.
+   Say so when it may hold personal data. The SDK also fetches policies from that
+   host, and a policy can stop a run.
+8. **Validation**: the build or test command, then the one run you propose, its
+   input, and whether it calls a paid model.
+
+If the customer declines, change nothing. Ask what to adjust, or stop there.
+Silence, a question or an approval of only part of the plan is not approval.
 
 ### Guardrails
 
@@ -238,11 +344,17 @@ startup call, one decorator or one `with` block, one env var.
 
 ## Phase D: Execute
 
-**Env.** Write variable names into `.env` (and `.env.example` if the project has
-one). Never write, read back, or print a key value. If no key is present and no
-stack is reachable, local dev needs neither: the SDK defaults to
-`http://localhost:8001` and dev mode requires no key. Say that rather than
-blocking.
+**Env.** Add the variable names, without values, to `.env.example` if the project
+has one. Do not open or edit a real env file. Give the customer the lines to add:
+
+```
+DUNETRACE_ENDPOINT=<the confirmed URL>
+DUNETRACE_API_KEY=<your ingest key, set privately>
+```
+
+A customer who keeps a DSN needs neither line. Self-hosted dev mode needs no key.
+If a value is still missing, finish the approved edits but do not run the agent.
+Report **unverified** and name what is missing.
 
 **Dependencies.** Install with the project's own package manager, matching the
 lockfile you found in Phase A.
@@ -251,7 +363,8 @@ lockfile you found in Phase A.
 call sites. If you discover mid-edit that the plan was wrong, stop and return to
 Phase C. Do not improvise a different approach silently.
 
-**Verify the build.** Run the project's type check, build, or test command.
+**Verify the build.** Run the project's type check, build, or test command. If
+the tests run the agent, they need the approval described in Phase E.
 Read `references/verification.md` now; it carries the error taxonomy you need
 for the next step and for Phase E.
 
@@ -268,9 +381,17 @@ for the next step and for Phase E.
 
 Confirm events arrived, then report what detection is now live.
 
-**1. Confirm events.** Follow `references/verification.md`. Run the agent once
-if you can, wait about 10 seconds for the detector poll, then read the agent,
-its runs, and its signals back.
+**1. Confirm events.** Ask before running the agent, even once. Name the command,
+the input, the destination and any model cost, and suggest a synthetic input:
+
+> May I run `python -m app.agent "test question"` once? It sends that question,
+> the answer and the tool results to `acme.example.com`, and makes about two paid
+> model calls. You can also run it yourself.
+
+After a run, follow `references/verification.md` for the chosen destination. On a
+self-hosted stack, wait about 10 seconds for the detector poll, then read the
+agent, its runs, and its signals back. On hosted, the customer finds the run in
+their own dashboard. Never ask for their password or cookies.
 
 A `200` is not evidence: an agent that never reported returns `200` with an
 empty `runs` list. Check the list.
@@ -284,7 +405,11 @@ Report exactly one of three states, and never round up:
   not a verified integration.
 - **events accepted, not yet confirmed** — the SDK shipped without error but you
   could not read them back
-- **unverified** — no stack reachable, or nothing was run
+- **unverified** — the destination was unreachable, or nothing was run
+
+If a hosted endpoint is unreachable or answers 401, report the host and the error
+and stop. Leave the approved changes and the configuration as they are. Do not
+try another destination.
 
 If you could not verify, give the user the exact commands to run themselves.
 Every failure you do hit maps to a row in the error taxonomy. Give the user that
@@ -365,8 +490,9 @@ callback handler.
 
 **A framework in neither table.** Do not guess an integration. Two honest
 options: the generic path for that language (`references/custom-python.md` or
-`references/typescript.md`) wrapping the entry point manually, or OTLP ingestion
-if the framework already emits OpenTelemetry. Say which you are recommending and
+`references/typescript.md`) wrapping the entry point manually, or, on a
+self-hosted stack only, OTLP ingestion if the framework already emits
+OpenTelemetry. Say which you are recommending and
 why.
 
 **No recognisable agent code.** Say so plainly and stop. A repository that calls
