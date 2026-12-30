@@ -28,7 +28,7 @@ Save as `agent.py` and run it. No API key and no LLM account needed:
 # agent.py
 from dunetrace import Dunetrace
 
-dt = Dunetrace()  # local dev, no API key needed
+dt = Dunetrace(endpoint="http://localhost:8001")  # local stack, no API key needed
 dt.init()         # patch installed LLM/HTTP clients so their calls are recorded
 
 @dt.tool

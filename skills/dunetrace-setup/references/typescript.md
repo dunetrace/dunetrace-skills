@@ -32,7 +32,7 @@ async function webSearch(query: string): Promise<string[]> {
   return [`result for ${query}`];    // stand in for your real search
 }
 
-const dt = new Dunetrace();          // local dev, no API key needed
+const dt = new Dunetrace({ endpoint: "http://localhost:8001" });          // local stack, no API key needed
 const search = dt.tool(webSearch);   // wrap a tool function once
 
 await dt.run("my-agent", { model: "gpt-4o" }, async (run) => {

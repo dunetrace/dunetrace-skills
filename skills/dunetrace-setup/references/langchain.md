@@ -28,7 +28,7 @@ from dunetrace.integrations.langchain import DunetraceCallbackHandler
 from langchain_openai import ChatOpenAI
 from langchain.agents import create_agent
 
-dt = Dunetrace()   # local dev, no API key needed
+dt = Dunetrace(endpoint="http://localhost:8001")   # local stack, no API key needed
 callback = DunetraceCallbackHandler(dt, agent_id="my-agent", model="gpt-4o")
 
 agent = create_agent(ChatOpenAI(model="gpt-4o"), tools=[])
@@ -66,20 +66,9 @@ graph inside the request handler, which is still the right place.
 
 ## Known limitations
 
-**`get_current_run()` returns `None` inside a tool on the async path.** Verified
-against langchain-core 1.4.8: it works under `invoke()`, returns `None` under
-`ainvoke()`. Always write `if run:` before using it, or your tool raises
-`AttributeError` and your agent fails. Event capture is unaffected. Full
-explanation under [Accessing the run inside a
-tool](#accessing-the-run-inside-a-tool).
-
-**The stale sweep can drop one invocation on the async path.** Only after a run
-is abandoned without completing for 30 minutes, and it self-heals on the next
-invocation. See [Concurrent invocations](#concurrent-invocations).
-
-**`auto_instrument()` never opens its own run for LangChain.** Wrap the
-top-level call in `dt.run(...)`, or use the callback handler shown above, which
-does open one.
+**`auto_instrument()` opens a run for LangGraph, not for every chain.** A
+LangGraph graph opens its own. For a plain LCEL chain or an `AgentExecutor`,
+wrap the top-level call in `dt.run(...)`, or use the callback handler above.
 
 ## Verification
 

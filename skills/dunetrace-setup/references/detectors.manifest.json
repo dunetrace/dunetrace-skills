@@ -48,9 +48,9 @@
     "config:IRREVERSIBLE_TOOLS": "nothing: declare irreversible tools in `detectors.yml`"
   },
   "counts": {
-    "structural": 37,
+    "structural": 38,
     "structural_live": 30,
-    "structural_shadow": 7,
+    "structural_shadow": 8,
     "semantic": 7,
     "voice_pack": 9
   },
@@ -429,6 +429,18 @@
       "enriches": [],
       "live": true,
       "why": "`if len(state.tool_calls) < self.WINDOW: return None`"
+    },
+    "UNDECLARED_TOOL_CALL": {
+      "yaml_key": "undeclared_tool_call",
+      "requires": [
+        "tool"
+      ],
+      "enriches": [
+        "tool.output",
+        "declared_tools"
+      ],
+      "live": false,
+      "why": "Reads each ToolCall's error (or output, when the failure was handed back as text) for a no-such-tool reply naming the call. run.started's tools list only removes declared names and raises confidence; without it the detector still fires."
     },
     "UNGROUNDED_DESTINATION": {
       "yaml_key": "ungrounded_destination",
